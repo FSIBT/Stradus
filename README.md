@@ -77,16 +77,16 @@ import logging
 import vortran_lbl as vortran
 
 # Configure specific logger levels
-logging.getLogger('vortran_lbl.usb').setLevel(logging.INFO)      # USB device discovery
-logging.getLogger('vortran_lbl.laser').setLevel(logging.DEBUG)   # Laser operations
-logging.getLogger('vortran_lbl.usb_connection').setLevel(logging.WARNING)  # Only errors
+logging.getLogger("vortran_lbl.usb").setLevel(logging.INFO)  # USB device discovery
+logging.getLogger("vortran_lbl.laser").setLevel(logging.DEBUG)  # Laser operations
+logging.getLogger("vortran_lbl.usb_connection").setLevel(logging.WARNING)  # Only errors
 
 # Custom formatter
-formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 handler = logging.StreamHandler()
 handler.setFormatter(formatter)
 
-logger = logging.getLogger('vortran_lbl')
+logger = logging.getLogger("vortran_lbl")
 logger.addHandler(handler)
 logger.setLevel(logging.DEBUG)
 ```
