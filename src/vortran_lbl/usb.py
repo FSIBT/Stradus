@@ -9,8 +9,8 @@ import logging
 import usb.core
 import usb.backend.libusb1
 
-import re
 import platform
+import sysconfig
 
 logger = logging.getLogger(__name__)
 
@@ -39,19 +39,25 @@ def _find_libusb_in_site_packages() -> Path | None:
     # Platform-specific library paths within libusb package
     if platform.system() == "Windows":
         arch = platform.architecture()
+        # newer versions of the package use other names for the folders
         if arch[0] == "32bit":
-            lib_subpath = "libusb/_platform/_windows/x86/libusb-1.0.dll"
+            folders = ["windows/x86", "_windows/x86"]
+        elif arch[0] == "64bit" and sysconfig.get_platform() == "win-arm64":
+            folders = ["windows/arm64"]
         elif arch[0] == "64bit":
-            lib_subpath = "libusb/_platform/_windows/x64/libusb-1.0.dll"
+            folders = ["windows/x86_64", "_windows/x64"]
         else:
             return None
 
         # Search in all site-packages directories
         for site_pkg in site_packages:
             if site_pkg:  # site_pkg could be None
-                lib_path = Path(site_pkg) / lib_subpath
-                if lib_path.exists():
-                    return lib_path
+                for folder in folders:
+                    lib_path = (
+                        Path(site_pkg) / "libusb/_platform" / folder / "libusb-1.0.dll"
+                    )
+                    if lib_path.exists():
+                        return lib_path
 
     return None
 
@@ -109,100 +115,27 @@ def get_usb_backend() -> Any | None:
 
 
 def get_usb_ports() -> dict[str, VortranDevice]:
-    """Find all usb lasers."""
+    """Find all usb lasers and laser managers."""
 
-    # DEFINE IDS TO LOOK FOR
-    LASER_VENDOR_ID = 0x201A
-    LASER_PRODUCT_ID = 0x1001
-    MANAGER_VENDOR_ID = 0x04D8
-    MANAGER_PRODUCT_ID = 0x003F
+    # (vendor id, product id, is it a manager)
+    known_devices = [
+        (0x04D8, 0x003F, True),
+        (0x201A, 0x1001, False),
+    ]
 
-    # DEFINE EMPTY DICTIONARY AND STARTING ID
-    found_vortran_devices = dict()
-
-    # DETERMINE BACKEND
     backend = get_usb_backend()
 
-    # FIND MANAGERS
-    found_info = usb.core.show_devices(
-        idVendor=MANAGER_VENDOR_ID, idProduct=MANAGER_PRODUCT_ID
-    )
-    manager_lines = found_info.split("\n")
-
-    # PARSE ALL LINES FOR BUS AND ADDRESS
-    for line in manager_lines:
-        # TRY TO FIND BUS AND ADDRESS
-        bus, address = parse_bus_and_address(line)
-
-        if bus and address:
-            unique_name = (
-                f"usb_{MANAGER_VENDOR_ID}_{MANAGER_PRODUCT_ID}_{bus}_{address}"
-            )
+    found_vortran_devices = {}
+    for vendor_id, product_id, is_manager in known_devices:
+        for device in usb.core.find(
+            find_all=True, backend=backend, idVendor=vendor_id, idProduct=product_id
+        ):
+            unique_name = f"usb_{vendor_id}_{product_id}_{device.bus}_{device.address}"
             found_vortran_devices[unique_name] = VortranDevice(
-                vendor_id=MANAGER_VENDOR_ID,
-                product_id=MANAGER_PRODUCT_ID,
-                bus=bus,
-                address=address,
-                is_manager=True,
-            )
-
-    # FIND LASERS
-    found_info = usb.core.show_devices(
-        idVendor=LASER_VENDOR_ID, idProduct=LASER_PRODUCT_ID
-    )
-    # print("Lasers Found:",found_info)
-    laser_lines = found_info.split("\n")
-
-    # PARSE ALL LINES FOR BUS AND ADDRESS
-    for line in laser_lines:
-        # TRY TO FIND BUS AND ADDRESS
-        bus, address = parse_bus_and_address(line)
-        emulation = False
-        if bus and address:
-            unique_name = f"usb_{LASER_VENDOR_ID}_{LASER_PRODUCT_ID}_{bus}_{address}"
-            found_vortran_devices[unique_name] = VortranDevice(
-                vendor_id=LASER_VENDOR_ID,
-                product_id=LASER_PRODUCT_ID,
-                bus=bus,
-                address=address,
-                is_manager=False,
-            )
-
-        # Optionally Create a fake laser so we can cook up the GUI - TODO AB
-        if emulation:
-            unique_name = "usb_EmuVendID_EmuProdID_NoBus_FakeAddy"
-            found_vortran_devices[unique_name] = VortranDevice(
-                vendor_id=LASER_VENDOR_ID,
-                product_id=LASER_PRODUCT_ID,
-                bus=bus,
-                address=address,
-                is_manager=False,
+                vendor_id=vendor_id,
+                product_id=product_id,
+                bus=device.bus,
+                address=device.address,
+                is_manager=is_manager,
             )
     return found_vortran_devices
-
-
-def parse_bus_and_address(text: str) -> tuple[int | None, int | None]:
-    """Get the bus and address from the usb string."""
-
-    # TRY TO FIND BUS AND ADDRESS
-    tmp_match_bus = re.match(".*Bus (.*) Address.*", text)
-    tmp_match_address = re.match(".*Address (.*), Spec.*", text)
-
-    # TRY TO GET GROUPS
-    bus = None
-    address = None
-    if tmp_match_bus:
-        if len(tmp_match_bus.groups()) == 1:
-            try:
-                bus = int(tmp_match_bus.groups()[0])
-            except ValueError:
-                logger.warning("Failed to parse bus number from USB string: %s", text)
-
-    if tmp_match_address:
-        if len(tmp_match_address.groups()) == 1:
-            try:
-                address = int(tmp_match_address.groups()[0])
-            except ValueError:
-                logger.warning("Failed to parse address from USB string: %s", text)
-
-    return bus, address

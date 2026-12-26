@@ -1,15 +1,17 @@
 from enum import IntFlag
-from typing import Any
+from collections.abc import Sequence
 import logging
 
 from .usb_connection import USB_ReadWrite
-from .usb import get_usb_ports, VortranDevice
+from .usb import get_usb_ports
 from .parser import parse_output, verify_result
 
 logger = logging.getLogger(__name__)
 
 
 class LaserStatus(IntFlag):
+    """State and fault codes of the laser, see "?FC" in the manual."""
+
     EMISSION_ACTIVE = 0
     STANDBY = 1
     WARMUP = 2
@@ -22,6 +24,8 @@ class LaserStatus(IntFlag):
     BASE_PLATE_TEMPERATURE_FAULT = 256
     BUFFER_OVERFLOW = 512
     EEPROM_ERROR = 1024
+    I2C_ERROR = 2048
+    COMMAND_TIME_OUT = 4096
     WATCH_DOG_ERROR = 8192
     FATAL_ERROR = 16384
     DIODE_END_OF_LIFE = 32768
@@ -32,7 +36,22 @@ class Laser(USB_ReadWrite):
     wrappers around different commands. To see the possible values of
     each function result, please consult the manual.
 
+    A property is None if the laser did not answer.
+
     """
+
+    def _get_text(self, query: str) -> str | None:
+        """Returns the first value of the answer to a query."""
+        values = parse_output(self.send_query(query))
+        return values[0] if values else None
+
+    def _get_float(self, query: str) -> float | None:
+        value = self._get_text(query)
+        return None if value is None else float(value)
+
+    def _get_bool(self, query: str) -> bool | None:
+        value = self._get_float(query)
+        return None if value is None else bool(value)
 
     def enable_power_control_mode(self) -> None:
         self.send_usb("C=0")
@@ -42,10 +61,7 @@ class Laser(USB_ReadWrite):
 
     @property
     def control_mode(self) -> bool | None:
-        mode = parse_output(self.send_query("?C"))
-        if mode:
-            mode = bool(mode[0])
-        return mode
+        return self._get_bool("?C")
 
     def enable_delay(self) -> None:
         self.send_usb("DELAY=1")
@@ -69,10 +85,7 @@ class Laser(USB_ReadWrite):
 
     @property
     def current(self) -> float | None:
-        curent = parse_output(self.send_query("?LC"))
-        if current:
-            current = float(current[0])
-        return current
+        return self._get_float("?LC")
 
     @current.setter
     def current(self, value: float) -> None:
@@ -86,17 +99,11 @@ class Laser(USB_ReadWrite):
 
     @property
     def on_off(self) -> bool | None:
-        on_off = parse_output(self.send_query("?LE"))
-        if on_off:
-            on_off = bool(on_off[0])
-        return on_off
+        return self._get_bool("?LE")
 
     @property
     def power(self) -> float | None:
-        power = parse_output(self.send_query("?LP"))
-        if power:
-            power = float(power[0])
-        return power
+        return self._get_float("?LP")
 
     @power.setter
     def power(self, value: float) -> None:
@@ -104,10 +111,7 @@ class Laser(USB_ReadWrite):
 
     @property
     def pulse_power(self) -> float | None:
-        pulse_power = parse_output(self.send_query("?PP"))
-        if pulse_power:
-            pulse_power = float(pulse_power[0])
-        return pulse_power
+        return self._get_float("?PP")
 
     @pulse_power.setter
     def pulse_power(self, value: float) -> None:
@@ -121,17 +125,11 @@ class Laser(USB_ReadWrite):
 
     @property
     def pulsed_power(self) -> float | None:
-        pulsed_power = parse_output(self.send_query("?PUL"))
-        if pulsed_power:
-            pulsed_power = float(pulsed_power[0])
-        return pulsed_power
+        return self._get_float("?PUL")
 
     @property
     def base_plate_temperature(self) -> float | None:
-        temp = parse_output(self.send_query("?BPT"))
-        if temp:
-            temp = float(temp[0])
-        return temp
+        return self._get_float("?BPT")
 
     @property
     def computer_control(self) -> list[str] | None:
@@ -139,20 +137,14 @@ class Laser(USB_ReadWrite):
 
     @property
     def fault_code(self) -> list[LaserStatus] | None:
-        self.send_query("?FC")
-        fault = self.read_usb(timeout=1)
-        if (
-            fault is not None
-            and verify_result(fault, ["?FC"]) == True
-            and parse_output(fault) is not None
-        ):
-            result = parse_output(fault)[0]  # type: ignore
-            fault = LaserStatus(
-                result
-            )  # returns an error, might require parsing to get single value
-            return list(fault)
-        else:
+        """All active states and faults. Reading them clears faults that are over."""
+        value = self._get_text("?FC")
+        if value is None:
             return None
+        code = int(value)
+        # iterating over the value itself needs Python 3.11
+        active = [status for status in LaserStatus if status and status & code]
+        return active or [LaserStatus(code)]
 
     @property
     def fault_text(self) -> list[str] | None:
@@ -172,10 +164,7 @@ class Laser(USB_ReadWrite):
 
     @property
     def laser_hours(self) -> float | None:
-        hours = parse_output(self.send_query("?LH"))
-        if hours:
-            hours = float(hours[0])
-        return hours
+        return self._get_float("?LH")
 
     @property
     def laser_id(self) -> list[str] | None:
@@ -183,10 +172,7 @@ class Laser(USB_ReadWrite):
 
     @property
     def laser_power_setting(self) -> float | None:
-        power = parse_output(self.send_query("?LPS"))
-        if power:
-            power = float(power[0])
-        return power
+        return self._get_float("?LPS")
 
     @property
     def laser_status(self) -> list[str] | None:
@@ -196,17 +182,11 @@ class Laser(USB_ReadWrite):
 
     @property
     def laser_wavelength(self) -> float | None:
-        wavelength = parse_output(self.send_query("?LW"))
-        if wavelength:
-            wavelength = float(wavelength[0])
-        return wavelength
+        return self._get_float("?LW")
 
     @property
     def laser_max_power(self) -> float | None:
-        power = parse_output(self.send_query("?MAXP"))
-        if power:
-            power = float(power[0])
-        return power
+        return self._get_float("?MAXP")
 
     @property
     def optical_block_temperature(self) -> list[str] | None:
@@ -214,12 +194,9 @@ class Laser(USB_ReadWrite):
 
     @property
     def rated_power(self) -> float | None:
-        power = parse_output(self.send_query("?RP"))
-        if power:
-            power = float(power[0])
-        return power
+        return self._get_float("?RP")
 
-    def send_query(self, command: str, alt_list: list[str] = []) -> str | None:
+    def send_query(self, command: str, alt_list: Sequence[str] = ()) -> str | None:
         """Sends a query command to the laser and returns the
         result. If the result is None or empty, it tries again before
         returning None.
@@ -249,27 +226,10 @@ def get_lasers() -> list[Laser]:
     lasers. First laser is index 0 of the return value.
 
     """
-
-    connections = []
-
-    devices = get_usb_ports()
     lasers = []
-    if devices:
-        for device in devices:
-            if devices[device].is_manager:
-                manager = device
-            else:
-                lasers.append(device)
-                logger.info("Found laser device: %s", device)
-
-    my_timeout = 500
-    my_retries = 0
-    for laser in lasers:
-        new_connection = Laser(
-            devices[laser],
-            my_timeout,
-            my_retries,
-            is_protocol_laser=True,
-        )
-        connections.append(new_connection)
-    return connections
+    for name, device in get_usb_ports().items():
+        if device.is_manager:
+            continue
+        logger.info("Found laser device: %s", name)
+        lasers.append(Laser(device, timeout=500, retries=0))
+    return lasers

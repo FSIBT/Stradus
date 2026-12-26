@@ -1,3 +1,6 @@
+[![PyPI version](https://img.shields.io/pypi/v/vortran-lbl)](https://pypi.org/project/vortran-lbl/)
+[![Tests](https://github.com/FSIBT/Stradus/actions/workflows/tests.yml/badge.svg)](https://github.com/FSIBT/Stradus/actions/workflows/tests.yml)
+
 # Stradus SDK for Vortran lasers
 
 Note: Python library for controlling Vortran Stradus lasers,
@@ -21,23 +24,32 @@ package using uv directly from the cloned git repository:
 The code below shows how to use the package
 
 ```python
+import time
+
 import vortran_lbl as vortran
 
 lasers = vortran.get_lasers()
 
 laser = lasers[0]
 
-is_open = laser.open_connection()
+if not laser.open_connection():
+    raise SystemExit("Could not connect to the laser")
 
+print(laser.fault_code, laser.base_plate_temperature)
+
+# this turns the laser beam on
 laser.enable_power_control_mode()
-laser.power = 50
-
-base_temp = laser.base_plate_temperature
-
-laser.on()
+laser.on()  # starts with the power that is stored in the laser
+laser.power = 50  # in mW, the laser only accepts it while it is on
 time.sleep(1)
 laser.off()
 ```
+
+A property such as `laser.power` is `None` if the laser did not answer.
+The laser refuses values that are too high, and most changes during a fault,
+without an error. Read the value again to check it.
+`fault_code` is a list of all active states and faults, for example
+`[LaserStatus.EMISSION_ACTIVE]`.
 
 ## Logging Configuration
 
@@ -144,6 +156,20 @@ Run tests with coverage:
 ```bash
 pytest --cov=src/vortran_lbl --cov-report=term-missing
 ```
+
+### Making a Release
+
+Move the entries in `CHANGELOG.md` from *Unreleased* to a new section for the
+version, commit this to `main`, and then create and push a tag that starts
+with `v`:
+
+```bash
+git tag -a v1.0.1 -m "Release 1.0.1"
+git push origin v1.0.1
+```
+
+The tag runs the tests, publishes the package on PyPI and creates a GitHub
+release that uses the changelog section as release notes.
 
 ### Contributing
 

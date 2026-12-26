@@ -1,6 +1,5 @@
 """Tests for parser module."""
 
-import pytest
 from vortran_lbl.parser import parse_output, verify_result
 
 
@@ -33,9 +32,7 @@ class TestParseOutput:
 
     def test_parse_output_only_newlines(self):
         """Test parsing string with only newlines."""
-        # Empty lines cause IndexError when trying to split on "="
-        with pytest.raises(IndexError):
-            parse_output("\n\n\n")
+        assert parse_output("\n\n\n") == []
 
     def test_parse_output_with_spaces(self):
         """Test parsing values with extra spaces."""
@@ -47,9 +44,10 @@ class TestParseOutput:
     def test_parse_output_malformed_line(self):
         """Test parsing with malformed line (no equals sign)."""
         input_str = "\nC=1\nMALFORMED\nLP=50.0\nEND\n"
-        # This will likely cause an IndexError - testing current behavior
-        with pytest.raises(IndexError):
-            parse_output(input_str)
+        assert parse_output(input_str) == ["1", "50.0"]
+
+    def test_parse_output_value_with_equals_sign(self):
+        assert parse_output("\r\n?FD=A=B\r\n\xff") == ["A=B"]
 
 
 class TestVerifyResult:
@@ -91,9 +89,7 @@ class TestVerifyResult:
         command = ["C"]
         assert verify_result(input_str, command) is False
 
-    def test_verify_result_partial_command_match(self):
-        """Test that partial matches DO count (current behavior)."""
-        input_str = "LPS=100\nLC=2.5"  # Contains "LP" and "C" as substrings
-        command = ["LP", "C"]
-        # Current implementation uses 'in' operator, so substrings match
-        assert verify_result(input_str, command) is True
+    def test_verify_result_other_command_with_longer_name(self):
+        """An answer to ?LPS is not an answer to ?LP."""
+        assert verify_result("\r\n?LPS=100\r\n", ["?LP"]) is False
+        assert verify_result("\r\n?LPS=100\r\n", ["?LPS"]) is True

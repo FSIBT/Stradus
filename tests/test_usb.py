@@ -5,71 +5,10 @@ from unittest.mock import patch, MagicMock
 from pathlib import Path
 
 from vortran_lbl.usb import (
-    parse_bus_and_address,
     _find_libusb_in_site_packages,
     get_usb_backend,
+    get_usb_ports,
 )
-
-
-class TestParseBusAndAddress:
-    """Tests for parse_bus_and_address function."""
-
-    def test_parse_valid_usb_string(self):
-        """Test parsing valid USB device string."""
-        text = "Bus 002 Address 003, Spec 2.00"
-        bus, address = parse_bus_and_address(text)
-        assert bus == 2
-        assert address == 3
-
-    def test_parse_different_numbers(self):
-        """Test parsing with different bus and address numbers."""
-        text = "Bus 001 Address 015, Spec 1.10"
-        bus, address = parse_bus_and_address(text)
-        assert bus == 1
-        assert address == 15
-
-    def test_parse_missing_bus(self):
-        """Test parsing string missing bus information."""
-        text = "Address 003, Spec 2.00"
-        bus, address = parse_bus_and_address(text)
-        assert bus is None
-        assert address == 3
-
-    def test_parse_missing_address(self):
-        """Test parsing string missing address information."""
-        text = "Bus 002, Spec 2.00"
-        bus, address = parse_bus_and_address(text)
-        # The regex for bus actually matches 'Bus 002,' so it fails to parse
-        assert bus is None
-        assert address is None
-
-    def test_parse_missing_both(self):
-        """Test parsing string missing both bus and address."""
-        text = "Spec 2.00"
-        bus, address = parse_bus_and_address(text)
-        assert bus is None
-        assert address is None
-
-    def test_parse_invalid_bus_number(self):
-        """Test parsing with non-numeric bus."""
-        text = "Bus ABC Address 003, Spec 2.00"
-        bus, address = parse_bus_and_address(text)
-        assert bus is None
-        assert address == 3
-
-    def test_parse_invalid_address_number(self):
-        """Test parsing with non-numeric address."""
-        text = "Bus 002 Address XYZ, Spec 2.00"
-        bus, address = parse_bus_and_address(text)
-        assert bus == 2
-        assert address is None
-
-    def test_parse_empty_string(self):
-        """Test parsing empty string."""
-        text = ""
-        bus, address = parse_bus_and_address(text)
-        assert bus is None
-        assert address is None
 
 
 class TestFindLibusbInSitePackages:
@@ -93,7 +32,7 @@ class TestFindLibusbInSitePackages:
             result = _find_libusb_in_site_packages()
 
             expected_path = Path(
-                "/fake/site-packages/libusb/_platform/_windows/x64/libusb-1.0.dll"
+                "/fake/site-packages/libusb/_platform/windows/x86_64/libusb-1.0.dll"
             )
             assert result == expected_path
 
@@ -113,7 +52,7 @@ class TestFindLibusbInSitePackages:
             result = _find_libusb_in_site_packages()
 
             expected_path = Path(
-                "/fake/site-packages/libusb/_platform/_windows/x86/libusb-1.0.dll"
+                "/fake/site-packages/libusb/_platform/windows/x86/libusb-1.0.dll"
             )
             assert result == expected_path
 
@@ -277,3 +216,51 @@ class TestGetUsbBackend:
             get_usb_backend()
 
         assert "Invalid platform" in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "bits, platform_name, folder",
+    [
+        ("32bit", "win32", "windows/x86"),
+        ("32bit", "win32", "_windows/x86"),
+        ("64bit", "win-amd64", "windows/x86_64"),
+        ("64bit", "win-amd64", "_windows/x64"),
+        ("64bit", "win-arm64", "windows/arm64"),
+    ],
+)
+def test_folders_of_the_libusb_package(tmp_path, bits, platform_name, folder):
+    """Older and newer versions of the package have different folders."""
+    library = tmp_path / "libusb/_platform" / folder / "libusb-1.0.dll"
+    library.parent.mkdir(parents=True)
+    library.touch()
+    with (
+        patch("vortran_lbl.usb.platform.system", return_value="Windows"),
+        patch("vortran_lbl.usb.platform.architecture", return_value=(bits, "")),
+        patch("vortran_lbl.usb.sysconfig.get_platform", return_value=platform_name),
+        patch("vortran_lbl.usb.site.getsitepackages", return_value=[str(tmp_path)]),
+    ):
+        assert _find_libusb_in_site_packages() == library
+
+
+def test_get_usb_ports_uses_the_backend():
+    backend = object()
+
+    def find(find_all, backend, idVendor, idProduct):
+        seen.append(backend)
+        found = {0x04D8: [(1, 2)], 0x201A: [(0, 5), (3, 4)]}[idVendor]
+        return iter([MagicMock(bus=bus, address=address) for bus, address in found])
+
+    seen = []
+    with (
+        patch("vortran_lbl.usb.get_usb_backend", return_value=backend),
+        patch("vortran_lbl.usb.usb.core.find", find),
+    ):
+        devices = get_usb_ports()
+
+    assert seen == [backend, backend]
+    assert [(d.bus, d.address, d.is_manager) for d in devices.values()] == [
+        (1, 2, True),
+        (0, 5, False),
+        (3, 4, False),
+    ]
+    assert list(devices)[0] == "usb_1240_63_1_2"

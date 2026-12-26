@@ -1,31 +1,19 @@
+"""Show the state of all Vortran lasers. This does not turn a laser on or off."""
+
 import vortran_lbl as vortran
 
 if __name__ == "__main__":
-    my_connection = []
-    devices = vortran.get_usb_ports()
-    lasers = list()
-    if devices:
-        for device in devices:
-            if devices[device]["is_manager"]:
-                manager = device
-            else:
-                lasers.append(device)
-                print("Attaching Endpoint", device)
+    lasers = vortran.get_lasers()
+    if not lasers:
+        print("No laser found")
 
-    my_timeout = 500
-    my_retries = 0
-    for laser in lasers:
-        new_connection = vortran.USB_ReadWrite(
-            devices[laser],
-            my_timeout,
-            my_retries,
-            is_protocol_laser=True,
-        )
-        my_connection.append(new_connection)
-        is_open = my_connection[-1].open_connection()
-        print("IS CONNECTION OPEN: {is_open}")
-        r = my_connection[-1].send_usb(
-            cmd="LE=1",
-            writeOnly=False,
-        )
-        print(r)
+    for number, laser in enumerate(lasers):
+        print(f"Laser {number}: bus {laser.bus}, address {laser.address}")
+        if not laser.open_connection():
+            print("  could not connect")
+            continue
+        print("  identification:", laser.laser_id)
+        print("  emission:", laser.on_off)
+        print("  power (mW):", laser.power)
+        print("  current (mA):", laser.current)
+        print("  state and faults:", laser.fault_code)

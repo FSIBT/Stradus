@@ -4,7 +4,7 @@
 
 import platform
 import usb.core
-import usb.backend.libusb1
+import usb.util
 import array
 import logging
 import time
@@ -36,6 +36,9 @@ class USB_ReadWrite:
         self.write_timeout = 0
         self.retries = retries
         self.connection = None
+        # the SDK of the manufacturer used an object with the logger in ".log"
+        if hasattr(getattr(logger, "log", None), "info"):
+            logger = logger.log
         self.logger = logger
         self.run_continuously = True
         self.is_protocol_laser = is_protocol_laser
@@ -53,14 +56,6 @@ class USB_ReadWrite:
         self.data_in_array_2 = array.array("B", full_data_2)
         self.data_in_array_3 = array.array("B", full_data_3)
         self.data_in_array_4 = array.array("B", full_data_4)
-
-        # SETUP LOGGER TO CONSOLE
-        log_format = "%(message)s"
-        handler = logging.StreamHandler()
-        handler.setFormatter(logging.Formatter(log_format))
-        self.console_logger = logging.getLogger("console_logger")
-        self.console_logger.setLevel(logging.INFO)
-        self.console_logger.addHandler(handler)
 
     def open_connection(self) -> bool:
         is_connection_open = False
@@ -86,29 +81,29 @@ class USB_ReadWrite:
                         address=self.address,
                     )
 
+                if self.connection is None:
+                    raise ConnectionError("the laser is not connected anymore")
+
                 # Linux-specific kernel driver handling
-                if platform.system() == "Linux" and self.connection:
+                if platform.system() == "Linux":
                     if self.connection.is_kernel_driver_active(0):
                         self.connection.detach_kernel_driver(0)
-
-                if self.connection is None:
-                    raise ValueError
-                else:
-                    is_connection_open = True
 
                 self.connection.reset()
                 self.connection.set_configuration()
                 usb.util.claim_interface(self.connection, 0)
 
-                if is_connection_open:
-                    msg_out = "Successfully connected to USB Vendor_ID: {self.vendor_id}, Product_ID:{self.product_id}, Bus:{self.bus}, Address:{self.address}"
-                    if self.logger:
-                        self.logger.log.info(msg_out)
+                is_connection_open = True
+                msg_out = f"Successfully connected to USB Vendor_ID={self.vendor_id}, Product_ID={self.product_id}, Bus={self.bus}, Address={self.address}"
+                logger.info(msg_out)
+                if self.logger:
+                    self.logger.info(msg_out)
 
             except Exception as e:
+                self.connection = None
                 logger.error("USB connection failed: %s", repr(e))
                 if self.logger:
-                    self.logger.log.error(repr(e))
+                    self.logger.error(repr(e))
 
                 num_attempts += 1
                 if num_attempts <= self.retries:
@@ -121,12 +116,23 @@ class USB_ReadWrite:
                     )
                     if self.logger:
                         msg_out = f"Retrying connection to USB Vendor_ID={self.vendor_id}, Product_ID={self.product_id}. Attempt {num_attempts} of {self.retries}"
-                        self.logger.log.warning(msg_out)
+                        self.logger.warning(msg_out)
         return is_connection_open
 
+    def _check_connection(self) -> None:
+        if self.connection is None:
+            raise ConnectionError(
+                "No connection to the laser, open_connection() needs to succeed first"
+            )
+
     def read_usb(self, timeout: int, include_first_byte: bool = False) -> str | None:
+        self._check_connection()
         try:
             data = self.connection.read(0x81, 64, timeout)
+        except usb.core.USBTimeoutError:
+            # normal: there was nothing to read
+            logger.debug("No data from the laser within %s ms", timeout)
+            return None
         except usb.core.USBError as e:
             logger.error("USB read error (timeout=%s): %s", timeout, e.args)
             return None
@@ -156,8 +162,8 @@ class USB_ReadWrite:
                 data_in_array_1 = array.array("B", full_data)
 
                 self.connection.ctrl_transfer(0x21, 0x09, 0x200, 0x00, data_in_array_1)
-                cmd_sent_time = time.time()
-                while time.time() - cmd_sent_time < workflow_timeout:
+                cmd_sent_time = time.monotonic()
+                while time.monotonic() - cmd_sent_time < workflow_timeout:
                     self.connection.ctrl_transfer(
                         0x21, 0x09, 0x200, 0x00, self.data_in_array_2
                     )
@@ -174,9 +180,9 @@ class USB_ReadWrite:
                 self.connection.ctrl_transfer(
                     0x21, 0x09, 0x200, 0x00, self.data_in_array_3
                 )
-                sent_time = time.time()
+                sent_time = time.monotonic()
                 response = ""
-                while time.time() - sent_time < 1:
+                while time.monotonic() - sent_time < 1:
                     response = self.read_usb(self.read_timeout)
                     if response and (
                         "\n" in response or stripped_cmd in response.lower()
