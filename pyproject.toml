@@ -1,11 +1,12 @@
 [build-system]
-requires = ["uv_build>=0.10.0,<0.11.0"]
-build-backend = "uv_build"
+requires = ["setuptools>=77.0", "setuptools_scm[toml]>=6.2"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "vortran-lbl"
-version = "1.0.0"
-license = {file = "LICENSE"}
+dynamic = ["version"]
+license = "BSD-3-Clause-LBNL"
+license-files = ["LICENSE"]
 description = "A Python project to control a Vortran Stradus laser"
 authors = [
   { name = "Arun Persaud", email = "apersaud@lbl.gov" },
@@ -21,11 +22,12 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Operating System :: OS Independent"
 ]
 
 dependencies = [
-  "pyusb",
+  "pyusb>=1.2",
   "libusb",
 ]
 
@@ -38,7 +40,17 @@ test = [
 [project.urls]
 Homepage = "https://github.com/FSIBT/Stradus"
 Repository = "https://github.com/FSIBT/Stradus"
-Issues = "https://github.com/FSIBT/Stradus/issues"
+Changelog = "https://github.com/FSIBT/Stradus/blob/main/CHANGELOG.md"
+
+[tool.uv]
+# only use releases that are at least a week old (supply-chain cooldown)
+exclude-newer = "7 days"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools_scm]
+write_to = "src/vortran_lbl/_version.py"
 
 [tool.ruff]
 line-length = 88
@@ -52,5 +64,3 @@ quote-style = "double"
 indent-style = "space"
 docstring-code-format = true
 docstring-code-line-length = 80
-
-

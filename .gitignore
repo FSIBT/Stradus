@@ -13,3 +13,6 @@ htmlcov/
 
 # uv
 .uv_cache/
+
+# setuptools_scm generated files
+_version.py
